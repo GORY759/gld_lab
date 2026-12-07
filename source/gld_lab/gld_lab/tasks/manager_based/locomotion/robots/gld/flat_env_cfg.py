@@ -62,9 +62,9 @@ class CommandsCfg:
         rel_standing_envs=0.15,
         heading_command=False,  # the third command is yaw rate in rad/s
         ranges=lab_mdp.UniformVelocityCommandCfg.Ranges(
-            lin_vel_x=(-3.0, 3.0),
+            lin_vel_x=(-1.0, 1.0),
             lin_vel_y=(-1.0, 1.0),
-            ang_vel_z=(-2.0, 2.0),
+            ang_vel_z=(-1.0, 1.0),
         ),
     )
 
