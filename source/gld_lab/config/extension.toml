@@ -1,0 +1,14 @@
+[package]
+version = "0.1.0"
+category = "isaaclab"
+title = "GLD Lab"
+description = "Flat-ground locomotion training for the GLD quadruped"
+keywords = ["isaaclab", "quadruped", "locomotion", "ppo"]
+
+[dependencies]
+"isaaclab" = {}
+"isaaclab_tasks" = {}
+"isaaclab_ov" = {}
+
+[[python.module]]
+name = "gld_lab"
