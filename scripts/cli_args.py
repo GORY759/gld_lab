@@ -24,3 +24,20 @@ def update_runner_cfg(runner_cfg: dict, args: argparse.Namespace) -> None:
         runner["load_run"] = args.load_run
     if args.checkpoint is not None:
         runner["load_checkpoint"] = args.checkpoint
+
+
+def resolve_checkpoint(log_root, runner_cfg, env_cfg):
+    """Resolve the weights before constructing a play or resumed training environment."""
+    from isaaclab_tasks.utils import get_checkpoint_path
+    from gld_lab.tasks.manager_based.locomotion.robots.gld.rough_env_cfg import GldRoughEnvCfg
+
+    runner = runner_cfg["runner"]
+    path = get_checkpoint_path(log_root, runner["load_run"], runner["load_checkpoint"])
+    if isinstance(env_cfg, GldRoughEnvCfg):
+        import torch
+        from gld_lab.tasks.manager_based.locomotion.robots.gld.mdp.symmetry import policy_history_length
+
+        # Older rough checkpoints use three frames. Read tensor shapes without allocating the weights.
+        state = torch.load(path, map_location="meta", weights_only=True)["model_state_dict"]
+        env_cfg.observations.policy.history_length = policy_history_length(state["actor.0.weight"].shape[1])
+    return path

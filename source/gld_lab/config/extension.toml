@@ -2,7 +2,7 @@
 version = "0.1.0"
 category = "isaaclab"
 title = "GLD Lab"
-description = "Flat-ground locomotion training for the GLD quadruped"
+description = "Flat and rough terrain locomotion training for the GLD quadruped"
 keywords = ["isaaclab", "quadruped", "locomotion", "ppo"]
 
 [dependencies]

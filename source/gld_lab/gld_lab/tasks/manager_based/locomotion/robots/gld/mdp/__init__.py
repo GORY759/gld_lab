@@ -3,6 +3,6 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Robot-specific terms for GLD flat-ground locomotion."""
+"""Robot-specific terms for GLD locomotion."""
 
 from .rewards import *  # noqa: F401, F403

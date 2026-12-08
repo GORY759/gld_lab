@@ -61,8 +61,9 @@ class CommandsCfg:
         resampling_time_range=(10.0, 10.0),
         rel_standing_envs=0.15,
         heading_command=False,  # the third command is yaw rate in rad/s
+        # All three axes are sampled together and may reverse at the next resampling.
         ranges=lab_mdp.UniformVelocityCommandCfg.Ranges(
-            lin_vel_x=(-1.0, 1.0),
+            lin_vel_x=(-2.0, 2.0),
             lin_vel_y=(-1.0, 1.0),
             ang_vel_z=(-1.0, 1.0),
         ),
@@ -262,7 +263,7 @@ class GldFlatEnvCfg_PLAY(GldFlatEnvCfg):
     def __post_init__(self):
         super().__post_init__()
 
-        self.scene.num_envs = 50
+        self.scene.num_envs = 20
         self.observations.policy.enable_corruption = False
         self.actions.joint_pos.delay_probability = 0.0
         self.events.pad_material = None
@@ -271,3 +272,8 @@ class GldFlatEnvCfg_PLAY(GldFlatEnvCfg):
         self.events.push = None
         self.events.reset_base.params["pose_range"] = {}
         self.events.reset_joints.params["position_range"] = (0.0, 0.0)
+
+        # 回放随机速度范围：前后、左右（m/s）、转向（rad/s）。
+        self.commands.base_velocity.ranges.lin_vel_x = (-2.0, 2.0)
+        self.commands.base_velocity.ranges.lin_vel_y = (-1.0, 1.0)
+        self.commands.base_velocity.ranges.ang_vel_z = (-2.0, 2.0)

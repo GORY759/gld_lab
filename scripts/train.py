@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Train the GLD quadruped on flat ground. Override PPO settings with e.g. algorithm.learning_rate=1e-4."""
+"""Train the GLD quadruped on the selected terrain. Override PPO settings with e.g. algorithm.learning_rate=1e-4."""
 
 import argparse
 import random
@@ -36,7 +36,7 @@ from datetime import datetime
 import gymnasium as gym
 import torch
 from isaaclab.utils.io import dump_yaml
-from isaaclab_tasks.utils import get_checkpoint_path, load_cfg_from_registry
+from isaaclab_tasks.utils import load_cfg_from_registry
 
 import gld_lab.tasks  # noqa: F401  -- registers tasks
 from gld_lab.algorithms.runners import IsaacLabWrapper, OnPolicyRunner
@@ -100,9 +100,7 @@ def main():
         log_root = os.path.abspath(os.path.join("logs", "ppo", runner_cfg["runner"]["experiment_name"]))
         resume_path = None
         if runner_cfg["runner"]["resume"]:
-            resume_path = get_checkpoint_path(
-                log_root, runner_cfg["runner"]["load_run"], runner_cfg["runner"]["load_checkpoint"]
-            )
+            resume_path = cli_args.resolve_checkpoint(log_root, runner_cfg, env_cfg)
         log_dir = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
         if runner_cfg["runner"].get("run_name"):
             log_dir += f"_{runner_cfg['runner']['run_name']}"

@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Play or export a checkpoint from GLD flat-ground locomotion training."""
+"""Play or export a checkpoint from GLD locomotion training."""
 
 import argparse
 import os
@@ -36,7 +36,7 @@ if args_cli.visualizer is None and not args_cli.export_policy:
 
 import gymnasium as gym
 import torch
-from isaaclab_tasks.utils import get_checkpoint_path, load_cfg_from_registry
+from isaaclab_tasks.utils import load_cfg_from_registry
 
 import gld_lab.tasks  # noqa: F401  -- registers tasks
 from gld_lab.algorithms.runners import IsaacLabWrapper, OnPolicyRunner
@@ -53,13 +53,13 @@ def main():
 
     # Isaac Lab 3.0 launches only the runtime the assembled config needs.
     with launch_simulation(cfg=env_cfg, launcher_args=args_cli):
+        log_root = os.path.abspath(os.path.join("logs", "ppo", runner_cfg["runner"]["experiment_name"]))
+        ckpt = cli_args.resolve_checkpoint(log_root, runner_cfg, env_cfg)
         env = gym.make(args_cli.task, cfg=env_cfg)
         env = IsaacLabWrapper(env, device=env_cfg.sim.device)
 
         runner = OnPolicyRunner(env, runner_cfg, log_dir=None, device=env_cfg.sim.device)
 
-        log_root = os.path.abspath(os.path.join("logs", "ppo", runner_cfg["runner"]["experiment_name"]))
-        ckpt = get_checkpoint_path(log_root, runner_cfg["runner"]["load_run"], runner_cfg["runner"]["load_checkpoint"])
         print(f"[INFO] loading checkpoint: {ckpt}")
         runner.load(ckpt, load_optimizer=False)
         # Export JIT/ONNX policy next to the checkpoint

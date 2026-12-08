@@ -49,7 +49,11 @@ class IsaacLabWrapper:
         obs, rewards, terminated, truncated, extras = self.env.step(actions.to(self.unwrapped.device))
         infos = dict(extras)
         infos["time_outs"] = (truncated & ~terminated).to(self.device)
-        infos.setdefault("log", {}).update(self._power_metrics())
+        metrics = dict(extras.get("log", {}))
+        infos["log"] = metrics
+        metrics.update(self._power_metrics())
+        if "residual_excess" in self.unwrapped.reward_manager.active_terms:
+            metrics["Metrics/residual_clip_fraction"] = (actions.abs() >= 1.0).float().mean()
         return (
             obs["policy"].to(self.device),
             obs["critic"].to(self.device),

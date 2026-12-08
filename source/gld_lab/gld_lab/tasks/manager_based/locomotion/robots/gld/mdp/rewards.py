@@ -3,13 +3,14 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""GLD 平地任务的观测、动作和奖励。命令、事件和终止条件使用 flat_env_cfg 中的标准项。"""
+"""GLD 共用的观测、动作和平地奖励。粗糙地形专用项放在文件末尾。"""
 
 import math
 from dataclasses import MISSING
 
 import torch
 from isaaclab.envs.mdp import JointPositionAction, JointPositionActionCfg
+from isaaclab.managers import ManagerTermBase
 from isaaclab.utils import configclass
 from isaaclab.utils.math import quat_apply_inverse, yaw_quat
 
@@ -81,6 +82,11 @@ class GldJointPositionAction(JointPositionAction):
     def target_offset(self):
         """Last issued target minus the standing pose, in policy order and radians."""
         return self._processed_actions - self._offset
+
+    @property
+    def applied_target(self):
+        """Joint target delivered to the drives, including the simulated delay."""
+        return self._applied_target
 
     def reset(self, env_ids=None):
         ids = slice(None) if env_ids is None else env_ids
@@ -209,3 +215,93 @@ def joint_speed_excess(env, soft_ratio):
     data = env.scene["robot"].data
     excess = data.joint_vel.torch.abs() - soft_ratio * data.joint_vel_limits.torch
     return excess.clamp(0.0, 1.0).sum(dim=1)
+
+
+# ---------------- 粗糙地形奖励 ----------------
+
+
+class applied_target_rate(ManagerTermBase):
+    """Mean squared change of delivered joint targets, relative to the rate limit."""
+
+    def __init__(self, cfg, env):
+        super().__init__(cfg, env)
+        self.action = env.action_manager.get_term("joint_pos")
+        self.previous = self.action.applied_target.clone()
+
+    def reset(self, env_ids=None):
+        ids = slice(None) if env_ids is None else env_ids
+        self.previous[ids] = self.action.applied_target[ids]
+
+    def __call__(self, env):
+        target = self.action.applied_target
+        change = (target - self.previous) / (self.action.cfg.max_target_rate * env.step_dt)
+        self.previous.copy_(target)
+        return change.square().mean(dim=1)
+
+
+def residual_excess(env):
+    """Only penalize the part of a requested residual outside the executable interval."""
+    return (env.action_manager.action.abs() - 1.0).clamp_min(0.0).square().mean(dim=1)
+
+
+def foot_stumble(env, sensor_cfg, min_force):
+    """Fraction of pads that struck a near-vertical face during the last control step."""
+    forces = env.scene[sensor_cfg.name].data.net_normal_forces_w_history.torch[:, :, sensor_cfg.body_ids]
+    horizontal = forces[..., :2].norm(dim=-1)
+    hit = (horizontal > min_force) & (horizontal > 2.0 * forces[..., 2].abs())
+    return hit.any(dim=1).float().mean(dim=1)
+
+
+# ---------------- 粗糙地形终止与课程 ----------------
+
+
+def low_base_on_terrain(env, sensor_cfg, minimum_height):
+    """Measure mean clearance over the stance area as the trunk crosses a stair edge."""
+    heights = env.scene[sensor_cfg.name].data.ray_hits_w.torch[..., 2]
+    valid = torch.isfinite(heights)
+    ground_z = heights.masked_fill(~valid, 0.0).sum(dim=1) / valid.sum(dim=1).clamp_min(1)
+    clearance = env.scene["robot"].data.root_pos_w.torch[:, 2] - ground_z
+    return valid.any(dim=1) & (clearance < minimum_height)
+
+
+class terrain_tile_edge(ManagerTermBase):
+    """Track travel along each step's command before the robot leaves its tile."""
+
+    def __init__(self, cfg, env):
+        super().__init__(cfg, env)
+        self.requested = torch.zeros(env.num_envs, device=env.device)
+        self.achieved = torch.zeros_like(self.requested)
+
+    def reset(self, env_ids=None):
+        ids = slice(None) if env_ids is None else env_ids
+        self.requested[ids] = 0.0
+        self.achieved[ids] = 0.0
+
+    def __call__(self, env, margin):
+        terrain = env.scene.terrain
+        data = env.scene["robot"].data
+        command = env.command_manager.get_command("base_velocity")[:, :2]
+        speed = command.norm(dim=1)
+        velocity = quat_apply_inverse(yaw_quat(data.root_quat_w.torch), data.root_lin_vel_w.torch)[:, :2]
+        along = (velocity * command).sum(dim=1) / speed.clamp_min(1e-6)
+        self.requested.add_(speed * env.step_dt)
+        self.achieved.add_(along.clamp(-speed, speed) * env.step_dt)
+        offset = data.root_pos_w.torch[:, :2] - terrain.env_origins[:, :2]
+        size_x, size_y = terrain.cfg.terrain_generator.size
+        return (offset[:, 0].abs() >= 0.5 * size_x - margin) | (offset[:, 1].abs() >= 0.5 * size_y - margin)
+
+
+def terrain_levels(env, env_ids, min_requested_distance, min_progress_ratio):
+    """Only grade tracking after a meaningful translation command; falls always count."""
+    terrain = env.scene.terrain
+    fallen = env.termination_manager.terminated[env_ids]
+    crossed = env.termination_manager.get_term("tile_edge")[env_ids]
+    travel = env.termination_manager.get_term_cfg("tile_edge").func
+    requested = travel.requested[env_ids]
+    enough_command = requested >= min_requested_distance
+    on_track = travel.achieved[env_ids] >= min_progress_ratio * requested
+    timed_out = env.termination_manager.time_outs[env_ids]
+    move_up = crossed & ~fallen & enough_command & on_track
+    move_down = fallen | (timed_out & enough_command & ~on_track)
+    terrain.update_env_origins(env_ids, move_up, move_down)
+    return terrain.terrain_levels.float().mean()
