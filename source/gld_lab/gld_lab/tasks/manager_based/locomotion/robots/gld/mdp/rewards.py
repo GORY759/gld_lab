@@ -52,6 +52,9 @@ class GldJointPositionAction(JointPositionAction):
         self._processed_actions = self._offset.clone()
         self._applied_target = self._offset.clone()
         self._delayed = torch.zeros(self.num_envs, 1, device=self.device, dtype=torch.bool)
+        self._duty = cfg.duty_factor
+        self._swing_height = cfg.swing_height
+        self._idle = cfg.idle_fraction
         self._max_increment = cfg.max_target_rate * env.step_dt
         self._foot_ik = self._offset.new_tensor(GLD_STAND_FOOT_IK)
         self._foot_xy = self._offset.new_tensor(GLD_STAND_FOOT_XY)
@@ -99,20 +102,23 @@ class GldJointPositionAction(JointPositionAction):
         self.contact_target[ids] = 1.0
         self.foot_offset[ids] = 0.0
 
+    def _gait_frequency(self, speed):
+        slow, fast = self.cfg.frequency_hz
+        return slow + (fast - slow) * speed.clamp(max=1.0)
+
     def _update_gait(self, velocity):
         """Set the reference for this action and advance the clock for the next observation."""
         speed = self._step_speed(velocity)
         self.activity = (speed / _FULL_STEP_SPEED).clamp(max=1.0)
-        slow, fast = self.cfg.frequency_hz
-        frequency = slow + (fast - slow) * speed.clamp(max=1.0)
-        duty = self.cfg.duty_factor
+        frequency = self._gait_frequency(speed)
+        duty = self._duty
         phase = self.phase[:, None] + self._leg_phase
         wave = (2.0 * math.pi * phase).cos()
-        boundary = math.cos(math.pi * duty)
+        boundary = (math.pi * duty).cos() if isinstance(duty, torch.Tensor) else math.cos(math.pi * duty)
         support = torch.sigmoid(12.0 * (wave - boundary))
         self.contact_target = 1.0 - self.activity[:, None] * (1.0 - support)
         swing = ((boundary - wave) / (1.0 + boundary)).clamp(0.0, 1.0)
-        self.foot_offset[..., 2] = self.cfg.swing_height * self.activity[:, None] * swing
+        self.foot_offset[..., 2] = self._swing_height * self.activity[:, None] * swing
 
         # Sweep the stance foot backwards relative to the trunk, then return it in swing.
         cycle = (phase + 0.5 * duty).remainder(1.0)
@@ -120,21 +126,24 @@ class GldJointPositionAction(JointPositionAction):
             cycle < duty, 1.0 - 2.0 * cycle / duty, -torch.cos(math.pi * (cycle - duty) / (1.0 - duty))
         )
         foot_velocity = velocity[:, None, :2] + velocity[:, None, 2:] * self._yaw_levers
-        half_stride = (0.5 * duty / frequency[:, None, None]) * foot_velocity
+        half_stride = (0.5 * duty / frequency[:, None])[..., None] * foot_velocity
         self.foot_offset[..., :2] = sweep[..., None] * half_stride.clamp(-0.10, 0.10)
         self.phase = (self.phase + frequency * self._env.step_dt * (speed > 0.0)).remainder(1.0)
+
+    def _reference_joint_offset(self):
+        return torch.matmul(self._foot_ik, self.foot_offset.unsqueeze(-1)).reshape(self.num_envs, 12)
 
     def process_actions(self, actions):
         self._raw_actions.copy_(actions)
         self._update_gait(self._env.command_manager.get_command("base_velocity"))
         # The onboard controller can compute this reference from the command and clock.
         # It uses fixed model geometry and requires no measured foot positions.
-        step = torch.matmul(self._foot_ik, self.foot_offset.unsqueeze(-1)).reshape(self.num_envs, 12)
+        step = self._reference_joint_offset()
         # A stationary, upright robot stays near the verified stand. Tilt progressively
         # restores full corrective reach even with a stopped joystick.
         tilt = self._asset.data.projected_gravity_b.torch[:, :2].norm(dim=1)
         recovery = ((tilt - 0.08) / 0.22).clamp(0.0, 1.0)
-        authority = self.cfg.idle_fraction + (1.0 - self.cfg.idle_fraction) * torch.maximum(self.activity, recovery)
+        authority = self._idle + (1.0 - self._idle) * torch.maximum(self.activity, recovery)
         desired = self._offset + step + authority[:, None] * self._scale * actions.clamp(-1.0, 1.0)
         desired = desired.clamp(self._limits[..., 0], self._limits[..., 1])
         previous = self._processed_actions
@@ -210,6 +219,14 @@ def idle_joint_error(env, asset_cfg):
     return idle_weight * error.square().mean(dim=1)
 
 
+def stand_still_motion(env):
+    """At zero command, penalise horizontal drift, yaw and shuffling in place."""
+    data = env.scene["robot"].data
+    stopped = (env.command_manager.get_command("base_velocity") == 0).all(dim=1)
+    motion = data.root_lin_vel_b.torch[:, :2].square().sum(1) + 0.25 * data.root_ang_vel_b.torch[:, 2].square()
+    return stopped * (motion + 0.02 * data.joint_vel.torch.square().mean(1))
+
+
 def joint_speed_excess(env, soft_ratio):
     """Sum speed above the configured threshold, capped at 1 rad/s per joint."""
     data = env.scene["robot"].data
@@ -234,7 +251,7 @@ class applied_target_rate(ManagerTermBase):
 
     def __call__(self, env):
         target = self.action.applied_target
-        change = (target - self.previous) / (self.action.cfg.max_target_rate * env.step_dt)
+        change = (target - self.previous) / self.action._max_increment
         self.previous.copy_(target)
         return change.square().mean(dim=1)
 

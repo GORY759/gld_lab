@@ -23,7 +23,7 @@ from isaaclab.utils.noise import UniformNoiseCfg as Noise
 from gld_lab.assets.gld_robot import GLD_STAND_FOOT_XY
 
 from .flat_env_cfg import GldFlatEnvCfg, ObservationsCfg
-from .mdp import FOOT_NAMES, GldJointPositionAction, rewards_tyre as tyre
+from .mdp import FOOT_NAMES, GldJointPositionAction, rewards_tyre as tyre, stand_still_motion
 from .rough_env_cfg import RoughRewardsCfg, RoughSceneCfg, RoughTerminationsCfg
 
 
@@ -93,17 +93,14 @@ class TyreVelocityCommand(UniformVelocityCommand):
     def _resample_command(self, env_ids):
         super()._resample_command(env_ids)
         cmd = self.vel_command_b[env_ids]
-        # Modes 0–2 isolate x, y or yaw; 3–4 rehearse a sustained race-speed straight.
-        mode = torch.randint(8, (len(cmd), 1), device=self.device)
+        # Equal time for signed x, y and yaw commands; two further modes mix all axes.
+        mode = torch.randint(5, (len(cmd), 1), device=self.device)
         cmd *= (mode >= 3) | (mode == torch.arange(3, device=self.device))
-        straight = ((mode[:, 0] == 3) | (mode[:, 0] == 4)) & ~self.is_standing_env[env_ids]
-        cmd[straight, 0] = torch.empty_like(cmd[straight, 0]).uniform_(0.42, 0.60)
-        cmd[straight, 1:] = 0.0
         cmd[self.is_standing_env[env_ids]] = 0.0
         xy = self.robot.data.root_pos_w.torch[env_ids, :2] - self._env.scene.env_origins[env_ids, :2]
         rows, cols = self._env.scene.terrain.cfg.terrain_generator.sub_terrains["tyre_array"].shape
         half = cmd.new_tensor([cols, rows]) * (tyre.TYRE_DIAMETER / 2)
-        entry = (self.command_counter[env_ids] == 0) & (xy.abs() > half).any(dim=1)
+        entry = (self.command_counter[env_ids] == 0) & (xy.abs() > half).any(dim=1) & ~self.is_standing_env[env_ids]
         axis = (xy.abs() - half).argmax(dim=1, keepdim=True)
         inward = torch.zeros_like(xy).scatter(1, axis, -xy.gather(1, axis).sign())
         heading = self.robot.data.heading_w.torch[env_ids]
@@ -111,9 +108,12 @@ class TyreVelocityCommand(UniformVelocityCommand):
         vx, vy = inward.unbind(1)
         c, s = heading.cos(), heading.sin()
         approach = torch.stack((c * vx + s * vy, -s * vx + c * vy, torch.zeros_like(vx)), dim=1)
-        self.vel_command_b[env_ids] = torch.where(entry[:, None], speed[:, None] * approach, cmd)
-        self.time_left[env_ids] = torch.where(straight & ~entry, 9.0, self.time_left[env_ids])
-        self.is_standing_env[env_ids] &= ~entry
+        approach *= speed[:, None]
+        approach[:, 0].clamp_(*self.cfg.ranges.lin_vel_x)
+        approach[:, 1].clamp_(*self.cfg.ranges.lin_vel_y)
+        self.vel_command_b[env_ids] = torch.where(entry[:, None], approach, cmd)
+        sustained = (mode[:, 0] < 3) & ~entry & ~self.is_standing_env[env_ids]
+        self.time_left[env_ids] = torch.where(sustained, 6.0, self.time_left[env_ids])
 
 
 class TyreRaceCommand(UniformVelocityCommand):
@@ -138,7 +138,7 @@ class TyreJointPositionAction(GldJointPositionAction):
         super()._update_gait(velocity)
         scan = tyre.tyre_scan(self._env)
         relief = scan.amax(dim=1) - scan.amin(dim=1)
-        peak = (0.065 + 0.75 * relief).clamp(max=self.cfg.swing_height)
+        peak = (0.10 + 0.55 * relief).clamp(max=self.cfg.swing_height)
         self.foot_offset[..., 2] *= (peak / self.cfg.swing_height)[:, None]
 
 
@@ -165,6 +165,7 @@ class TyreObservationsCfg(ObservationsCfg):
 
 @configclass
 class TyreRewardsCfg(RoughRewardsCfg):
+    stand_still = RewTerm(func=stand_still_motion, weight=-1.0)
     progress = RewTerm(func=tyre.command_progress, weight=1.5)
     fall = RewTerm(func=tyre.fall, weight=-250.0)
 
@@ -193,7 +194,7 @@ class GldTyreEnvCfg(GldFlatEnvCfg):
             size=(8.0, 8.0), num_rows=len(tyre.TYRE_HEIGHTS), num_cols=4, curriculum=True, border_width=1.0,
             sub_terrains={"tyre_array": TyreArrayCfg()},
         )
-        self.scene.terrain.max_init_terrain_level = 2  # mix 3.5, 6.5 and 9.5 cm from the first rollout
+        self.scene.terrain.max_init_terrain_level = 0  # learn the gait on the apron and 3.5 cm rims first
         self.scene.terrain.visual_material = None
         scan = self.scene.height_scanner
         scan.pattern_cfg = patterns.GridPatternCfg(resolution=0.07, size=(0.84, 0.84))
@@ -201,26 +202,25 @@ class GldTyreEnvCfg(GldFlatEnvCfg):
         cmd = self.commands.base_velocity
         cmd.class_type = TyreVelocityCommand
         cmd.debug_vis = False
-        cmd.rel_standing_envs = 0.08
+        cmd.rel_standing_envs = 0.15
         cmd.resampling_time_range = (2.5, 5.0)
         cmd.vel_xy_success_threshold = 0.20
         cmd.vel_yaw_success_threshold = 0.30
-        cmd.ranges = lab_mdp.UniformVelocityCommandCfg.Ranges(
+        self.commands.base_velocity.ranges = lab_mdp.UniformVelocityCommandCfg.Ranges(
             lin_vel_x=(-0.6, 0.6), lin_vel_y=(-0.6, 0.6), ang_vel_z=(-0.8, 0.8)
         )
         self.events.reset_base = EventTerm(func=reset_on_tyre_field, mode="reset")
         self.events.push = None
         self.actions.joint_pos.class_type = TyreJointPositionAction
-        self.actions.joint_pos.swing_height = 0.185
-        self.actions.joint_pos.frequency_hz = (1.55, 2.20)
-        self.actions.joint_pos.scale = {".*_1": 0.22, ".*_2": 0.50, ".*_3": 0.70}
-        self.actions.joint_pos.idle_fraction = 0.35
+        self.actions.joint_pos.swing_height = 0.185  # upper limit over the tyre tread
+        self.actions.joint_pos.scale = {".*_1": 0.20, ".*_2": 0.45, ".*_3": 0.65}
+        self.actions.joint_pos.idle_fraction = 0.25
         self.rewards.base_height.weight = -3.0
-        self.rewards.foot_placement.weight = -1.0
-        self.rewards.gait_contact.weight = -0.35
+        self.rewards.foot_placement.weight = -3.0
+        self.rewards.gait_contact.weight = -0.6
         self.rewards.flat_orientation.weight = -1.2
         self.rewards.lin_vel_z.weight = -0.4
-        self.rewards.idle_pose.weight = -1.0
+        self.rewards.idle_pose.weight = -1.5
 
 
 @configclass

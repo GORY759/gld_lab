@@ -11,6 +11,7 @@ from . import agents
 from .flat_env_cfg import GldFlatEnvCfg, GldFlatEnvCfg_PLAY
 from .rough_env_cfg import GldRoughEnvCfg, GldRoughEnvCfg_PLAY
 from .tyre_env_cfg import GldTyreEnvCfg, GldTyreEnvCfg_PLAY
+from .wall_env_cfg import GldWallEnvCfg, GldWallEnvCfg_PLAY
 
 gym.register(
     id="GLD-Velocity-Flat-v0",
@@ -69,5 +70,25 @@ gym.register(
     kwargs={
         "env_cfg_entry_point": GldTyreEnvCfg_PLAY,
         "ppo_cfg_entry_point": f"{agents.__name__}.ppo_cfg:gld_tyre_ppo_runner_cfg",
+    },
+)
+
+gym.register(
+    id="GLD-Obstacle-Wall-v0",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": GldWallEnvCfg,
+        "ppo_cfg_entry_point": f"{agents.__name__}.ppo_cfg:gld_wall_ppo_runner_cfg",
+    },
+)
+
+gym.register(
+    id="GLD-Obstacle-Wall-Play-v0",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": GldWallEnvCfg_PLAY,
+        "ppo_cfg_entry_point": f"{agents.__name__}.ppo_cfg:gld_wall_ppo_runner_cfg",
     },
 )
