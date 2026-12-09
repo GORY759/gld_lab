@@ -289,6 +289,7 @@ HTML 中内置固定版本的机器人模型与策略，重新训练或导出模
 - [Viser](https://github.com/nerfstudio-project/viser)
 - [Proximal Policy Optimization Algorithms (PPO)](https://arxiv.org/abs/1707.06347)
 - [Generalized Advantage Estimation (GAE)](https://arxiv.org/abs/1506.02438)
+- [DDT Lab](https://github.com/DDTRobot/DDT_Lab)：为本项目的强化学习训练框架设计与工程组织提供了参考
 
 ## 11. 开源许可证
 
