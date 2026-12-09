@@ -33,3 +33,16 @@ def gld_flat_ppo_runner_cfg() -> dict:
     cfg["algorithm"]["entropy_coef"] = 0.002
     cfg["algorithm"]["symmetry_cfg"] = gld_symmetry_cfg()
     return cfg
+
+
+def gld_tyre_ppo_runner_cfg() -> dict:
+    cfg = base_ppo_runner_cfg()
+    cfg["runner"]["experiment_name"] = "gld_tyre"
+    cfg["runner"]["max_iterations"] = 5001
+    cfg["runner"]["init_at_random_ep_len"] = False
+    cfg["policy"]["init_noise_std"] = 0.50
+    cfg["algorithm"]["num_mini_batches"] = 8
+    cfg["algorithm"]["learning_rate"] = 4.0e-4
+    cfg["algorithm"]["entropy_coef"] = 0.002
+    cfg["algorithm"]["gamma"] = 0.995
+    return cfg
