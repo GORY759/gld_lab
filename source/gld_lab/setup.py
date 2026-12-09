@@ -24,7 +24,7 @@ setup(
     description=EXTENSION_TOML_DATA["package"]["description"],
     keywords=EXTENSION_TOML_DATA["package"]["keywords"],
     install_requires=["torch", "gymnasium", "tensorboard", "onnx", "onnxscript"],
-    license="Apache-2.0",
+    license="MIT AND BSD-3-Clause",
     include_package_data=True,
     python_requires=">=3.12",
     classifiers=[
