@@ -4,15 +4,17 @@
 
 面向 ROBOCON 足式机器人挑战赛的四足机器人强化学习训练与仿真验证框架。
 
-![Python](https://img.shields.io/badge/Python-3.12%2B-3776AB) ![Isaac Lab](https://img.shields.io/badge/Isaac%20Lab-3.0-76B900) ![PyTorch](https://img.shields.io/badge/PyTorch-RL-EE4C2C) ![Physics](https://img.shields.io/badge/Physics-OvPhysX-blue) ![Algorithm](https://img.shields.io/badge/Algorithm-PPO-orange)
+![Python](https://img.shields.io/badge/Python-3.12%2B-3776AB) ![Isaac Lab](https://img.shields.io/badge/Isaac%20Lab-3.0-76B900) ![PyTorch](https://img.shields.io/badge/PyTorch-RL-EE4C2C) ![Physics](https://img.shields.io/badge/Physics-OvPhysX-blue) ![Algorithm](https://img.shields.io/badge/Algorithm-PPO-orange) [![License](https://img.shields.io/badge/License-MIT-green)](LICENSE)
 
 <p align="center">
   <img src="robot_descriptions/standing_pose.png" alt="GLD Quadruped Robot" width="600">
 </p>
 
+> **Main 分支：** 面向四足机器人基础运动与复杂地形适应研究，包含 Flat 和 Rough 训练任务。竞赛专项越障任务请参阅 [develop 分支](https://github.com/GORY759/gld_lab/tree/develop)。
+
 ## 1. 项目介绍
 
-GLD Lab ，面向自研四足机器人的运动控制、步态生成、速度指令跟踪与复杂地形适应研究。
+GLD Lab 面向自研四足机器人的运动控制、步态生成、速度指令跟踪与复杂地形适应研究。
 
 项目基于 NVIDIA Isaac Lab 3.0 的 Manager-Based RL 框架，采用仓库内基于 PyTorch 的 PPO 强化学习实现，结合基于运动学的参考步态与强化学习残差控制（Residual RL），提供从机器人建模、任务配置、并行训练、策略回放到模型导出与浏览器离线仿真的工作流程。
 
@@ -44,7 +46,7 @@ GLD Lab ，面向自研四足机器人的运动控制、步态生成、速度指
 
 环境搭建请参考 [Isaac Lab 官方安装文档（v3.0.0）](https://isaac-sim.github.io/IsaacLab/v3.0.0/source/isaaclab/installation.html)，配置支持 CUDA 的 NVIDIA GPU 环境，并确保已安装 OvPhysX 和 Viser 对应依赖。当前任务默认采用 OvPhysX，可通过 Kit-less 路线运行，无需启动完整的 Isaac Sim 图形界面。
 
-GLD Lab 作为独立 Python 扩展包使用，包依赖见 [`source/gld_lab/setup.py`](source/gld_lab/setup.py) 和 [`extension.toml`](source/gld_lab/config/extension.toml)。完成上游环境配置后，将 `source/gld_lab` 安装至同一 Python 环境（推荐 editable 模式），并保留完整仓库目录及机器人模型资源。开发时使用的 Conda 环境名为 `env_isaaclab_300`，复现时可自行命名。项目未锁定所有依赖版本，上述版本记录不代表所有驱动组合均已通过验证。
+GLD Lab 作为独立 Python 扩展包使用，包依赖见 [`source/gld_lab/setup.py`](source/gld_lab/setup.py) 和 [`extension.toml`](source/gld_lab/config/extension.toml)。完成上游环境配置后，将 `source/gld_lab` 安装至同一 Python 环境（推荐 editable 模式），并保留完整仓库目录及机器人模型资源。开发时使用的 Conda 环境名为 `env_isaaclab_300`，复现时可自行命名。项目未锁定所有依赖版本，实际环境组合需自行验证。
 
 ## 3. 项目结构
 
@@ -52,7 +54,7 @@ GLD Lab 作为独立 Python 扩展包使用，包依赖见 [`source/gld_lab/setu
 gld_lab/
 ├── robot_descriptions/                 # 机器人模型资源
 │   ├── meshes/                         # STL 网格
-│   ├── urdf/urdf3.urdf                 # URDF 机器人模型
+│   ├── urdf/urdf3.urdf                  # URDF 机器人模型
 │   └── standing_pose.png               # 机器人标称站姿
 ├── scripts/
 │   ├── train.py                        # 强化学习训练与续训
@@ -60,31 +62,33 @@ gld_lab/
 │   └── cli_args.py                     # 命令行参数与模型加载
 ├── source/gld_lab/
 │   ├── config/extension.toml           # 扩展配置
-│   ├── setup.py                         # Python 包及依赖配置
+│   ├── setup.py                        # Python 包及依赖配置
 │   ├── pyproject.toml                  # Python 构建配置
 │   └── gld_lab/
 │       ├── assets/
-│       │   └── gld_robot.py             # 机器人与执行器配置
+│       │   └── gld_robot.py            # 机器人与执行器配置
 │       ├── algorithms/
-│       │   ├── actor_critic/mlp.py      # Actor-Critic 网络
-│       │   ├── algorithms/ppo.py        # PPO 算法实现
+│       │   ├── actor_critic/mlp.py     # Actor-Critic 网络
+│       │   ├── algorithms/ppo.py       # PPO 算法实现
 │       │   ├── runners/
-│       │   │   ├── on_policy_runner.py  # 训练循环、日志与模型保存
-│       │   │   └── wrapper.py           # Isaac Lab 环境适配
+│       │   │   ├── on_policy_runner.py # 训练循环、日志与模型保存
+│       │   │   └── wrapper.py          # Isaac Lab 环境适配
 │       │   ├── storage/rollout_storage.py # 采样缓存、GAE 与回报计算
-│       │   └── utils/common_modules.py  # 网络构建工具
+│       │   └── utils/common_modules.py # 网络构建工具
 │       └── tasks/manager_based/locomotion/
-│           ├── agents/ppo_cfg.py       # 通用 PPO 参数配置
+│           ├── agents/ppo_cfg.py      # 通用 PPO 参数配置
 │           └── robots/gld/
-│               ├── __init__.py          # Gymnasium 任务注册
-│               ├── flat_env_cfg.py      # 平地任务配置
-│               ├── rough_env_cfg.py     # 复杂地形任务配置
-│               ├── agents/ppo_cfg.py    # 任务专用 PPO 参数配置
+│               ├── __init__.py         # Gymnasium 任务注册
+│               ├── flat_env_cfg.py     # 平地任务配置
+│               ├── rough_env_cfg.py    # 复杂地形任务配置
+│               ├── agents/ppo_cfg.py   # 任务专用 PPO 参数配置
 │               └── mdp/
-│                   ├── rewards.py      # 步态、动作、观测、奖励及课程函数
-│                   └── symmetry.py      # 观测与动作镜像映射
+│                   ├── rewards.py     # 步态、动作、观测、奖励及课程函数
+│                   └── symmetry.py   # 观测与动作镜像映射
 ├── rough_offline_testing.html          # 浏览器端复杂地形离线仿真
 ├── logs/                               # 运行时生成的训练日志与模型
+├── .gitignore
+├── LICENSE                             # 仓库级 MIT 许可证
 └── README.md
 ```
 
@@ -286,4 +290,10 @@ HTML 中内置固定版本的机器人模型与策略，重新训练或导出模
 - [Proximal Policy Optimization Algorithms (PPO)](https://arxiv.org/abs/1707.06347)
 - [Generalized Advantage Estimation (GAE)](https://arxiv.org/abs/1506.02438)
 
-**许可证说明：** 当前 `main` 分支尚未包含仓库级 `LICENSE` 文件。部分源文件保留 Isaac Lab 的 BSD-3-Clause 版权及许可声明，`setup.py` 中标注 Apache-2.0；正式开源发布前需核对这些声明以及参考代码、机器人模型和 HTML 内嵌第三方组件的授权，保留适用的版权与许可文件。README 中的致谢不替代许可证，也不构成额外授权。
+## 11. 开源许可证
+
+本仓库根目录提供 [MIT License](LICENSE)。项目中由相应权利人以 MIT 许可发布的原创内容，可按照该许可证进行使用、复制、修改和分发；使用及再分发时须保留适用的版权声明和许可证文本。
+
+部分源文件保留 Isaac Lab 的 BSD-3-Clause 版权及许可声明，此类文件及其他第三方代码、依赖库、模型资源和内嵌组件仍受各自适用的许可证及授权条件约束。仓库级 MIT 许可证不替代原有第三方许可证，也不扩大任何第三方资源的授权范围。使用、修改或再分发时，应遵守相关许可条款，并保留必要的版权声明、许可证全文及免责声明。
+
+项目按适用许可证所规定的方式提供，不附带额外保证。涉及实物机器人部署时，应独立验证策略、控制接口及安全保护机制。
