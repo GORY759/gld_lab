@@ -50,7 +50,18 @@ def reset_wall_pose(env, env_ids, practice_fraction, walking_fraction):
     r = torch.rand((len(pose), 4), device=env.device)
     walking = r[:, 0] >= 1.0 - walking_fraction
     practice = r[:, 0] < practice_fraction
-    front_up = r[:, 0] < practice_fraction / 2
+    if practice_fraction:
+        terrain = env.scene.terrain
+        # Sample segment starts across all heights. The full-course ladder is stored separately.
+        course_level = action.course_level[env_ids]
+        level = torch.where(practice, torch.randint_like(course_level, terrain.max_terrain_level), course_level)
+        terrain.terrain_levels[env_ids] = level
+        terrain.env_origins[env_ids] = terrain.terrain_origins[level, terrain.terrain_types[env_ids]]
+    segment = (4 * r[:, 1]).long()
+    approach_practice = practice & (segment == 0)
+    front_up = practice & (segment == 1)
+    straddle = practice & (segment == 2)
+    hind_up = practice & (segment == 3)
     # Use standing FK to put one pair above the cap and the opposite pair above the floor.
     front_x, hind_x = GLD_STAND_FOOT_XY[0][0], GLD_STAND_FOOT_XY[2][0]
     height = action.height[env_ids]
@@ -59,16 +70,22 @@ def reset_wall_pose(env, env_ids, practice_fraction, walking_fraction):
     foot_z = -0.286 + wall.PAD_RADIUS
     x = -foot_x * nose_up.cos() + foot_z * nose_up.sin()
     z = height + wall.PAD_RADIUS + 0.009 - foot_x * nose_up.sin() - foot_z * nose_up.cos()
+    # Middle of the handover: forefeet beyond the wall, hind feet still on the approach side.
+    # Keep the belly mesh (bottom z = -0.033 m) out of the cap at spawn.
+    x = torch.where(straddle, 0., x)
+    z = torch.where(straddle, torch.maximum(pose[:, 2], height + 0.038), z)
+    x = torch.where(approach_practice, -0.33, x)
+    z = torch.where(approach_practice, pose[:, 2], z)
     approach_x = -1.35 + 0.2 * r[:, 1]
     pose[:, 0] += torch.where(walking, -2.8, torch.where(practice, x, approach_x))
     pose[:, 1] += (r[:, 2] - 0.5) * 0.06
     pose[:, 2] = torch.where(practice, z, pose[:, 2])
     yaw = (r[:, 3] - 0.5) * torch.where(practice, 0.03, 0.12)
     yaw = torch.where(walking, (r[:, 3] - 0.5) * 2 * torch.pi, yaw)
-    pose[:, 3:] = quat_from_euler_xyz(torch.zeros_like(yaw), -nose_up * practice, yaw)
+    pose[:, 3:] = quat_from_euler_xyz(torch.zeros_like(yaw), -nose_up * (front_up | hind_up), yaw)
     pose[:, :3] += env.scene.env_origins[env_ids]
     action.walking[env_ids] = walking
-    action.start_stage[env_ids] = torch.where(practice, torch.where(front_up, 2, 6), 0)
+    action.start_stage[env_ids] = torch.where(practice, 2 * segment + 1, 0)
     robot.write_root_pose_to_sim_index(root_pose=pose, env_ids=env_ids)
     robot.write_root_velocity_to_sim_index(root_velocity=robot.data.default_root_vel.torch[env_ids], env_ids=env_ids)
 
@@ -101,10 +118,18 @@ class WallVelocityCommand(UniformVelocityCommand):
         vy = (-xy[:, 1]).clamp(-0.15, 0.15)
         approach = torch.stack((heading.cos() * vx + heading.sin() * vy, -heading.sin() * vx + heading.cos() * vy,
                                 (-wrap_to_pi(heading)).clamp(-0.65, 0.65)), dim=1)
-        # The climbing controller uses its original slow reference between placements.
-        climb = approach.new_tensor([0.12, 0.0, 0.0])
+        # Keep the crest centred but leave small weight shifts to the policy.
+        course_x = torch.where(action.height[ids] <= 0.09, 0.24, 0.12)
+        course_y = -xy[:, 1].sign() * (xy[:, 1].abs() - 0.05).clamp(0., 0.09)
+        yaw_error = wrap_to_pi(heading)
+        yaw_rate = -yaw_error.sign() * (yaw_error.abs() - 0.12).clamp(0., 0.35)
+        climb = torch.stack((heading.cos() * course_x + heading.sin() * course_y,
+                             -heading.sin() * course_x + heading.cos() * course_y,
+                             yaw_rate), dim=1)
         cmd = torch.where((stage == 0)[:, None], approach, climb)
-        stopped = (stage == 9) | ((stage == 0) & (env.episode_length_buf[ids] * env.step_dt < 0.8))
+        feet_clear = (action.feet_local()[ids, :, 0] > wall.HALF_DEPTH + wall.PAD_RADIUS).all(1)
+        exit_clear = feet_clear & (xy[:, 0] > wall.HALF_DEPTH + 0.16)
+        stopped = ((stage == 9) & exit_clear) | ((stage == 0) & (env.episode_length_buf[ids] * env.step_dt < 0.8))
         cmd[:, 0].clamp_(*self.cfg.ranges.lin_vel_x)
         cmd[:, 1].clamp_(*self.cfg.ranges.lin_vel_y)
         cmd[:, 2].clamp_(*self.cfg.ranges.ang_vel_z)
@@ -135,19 +160,23 @@ class WallRewardsCfg(RoughRewardsCfg):
     base_height = None
     idle_pose = None
     flat_orientation = None
+    foot_stumble = None  # wall.instability recognises deliberate pushes on the exit face.
     walk_tracking = RewTerm(func=wall.walk_tracking, weight=1.0,
                             params={"feet_cfg": SceneEntityCfg("robot", body_names=FOOT_NAMES, preserve_order=True)})
     stand_still = RewTerm(func=stand_still_motion, weight=-1.0)
     stand = RewTerm(func=wall.stand_error, weight=-1.0)
     climb = RewTerm(func=wall.climbing_progress, weight=1.0)
-    support = RewTerm(func=wall.balanced_support, weight=0.6)
+    support = RewTerm(func=wall.balanced_support, weight=-0.6)
+    belly_pressure = RewTerm(func=wall.belly_pressure, weight=-0.6)
     instability = RewTerm(func=wall.instability, weight=-1.0)
     fall = RewTerm(func=wall.failure, weight=-400.0)
 
 
 @configclass
 class WallTerminationsCfg(TerminationsCfg):
+    base_contact = DoneTerm(func=wall.base_contact, params={"threshold": 10.0})
     lost_support = DoneTerm(func=wall.lost_support)
+    stalled = DoneTerm(func=wall.stalled)
     off_course = DoneTerm(func=wall.off_course)
     apron_edge = DoneTerm(func=wall.apron_edge, time_out=True)
     complete = DoneTerm(func=wall.complete)
